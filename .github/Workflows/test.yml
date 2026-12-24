@@ -1,1 +1,79 @@
+name: Test GradeUp
+on:
+  workflow_dispatch:
+    inputs:
+      load_supabase:
+        description: Load the SQL into my empty Supabase project
+        type: boolean
+        default: false
+
+jobs:
+  database:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-retries 10
+    env:
+      DB: postgresql://postgres:postgres@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - run: unzip -q gradeup_project.zip -d app
+      - name: Run all SQL on a throwaway database
+        working-directory: app
+        run: |
+          for f in ci/supabase_stub.sql supabase/0*.sql ci/smoke.sql; do
+            echo "== $f"
+            psql "$DB" -q -v ON_ERROR_STOP=1 -f "$f"
+          done
+      - name: Load into Supabase
+        if: inputs.load_supabase
+        working-directory: app
+        env:
+          TARGET: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          found=$(psql "$TARGET" -tAc "select to_regclass('public.profiles') is not null")
+          if [ "$found" = "t" ]; then echo "Database already set up. Nothing changed."; exit 1; fi
+          args=()
+          for f in supabase/0*.sql; do args+=(-f "$f"); done
+          psql "$TARGET" -q -v ON_ERROR_STOP=1 --single-transaction "${args[@]}"
+
+  app:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: unzip -q gradeup_project.zip -d app
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Prepare Android project
+        working-directory: app
+        run: |
+          flutter create --platforms=android --project-name gradeup --org za.co.gradeup .
+          rm -f test/widget_test.dart
+          sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <application|' android/app/src/main/AndroidManifest.xml
+          flutter pub get
+      - name: Tests
+        working-directory: app
+        run: flutter test
+      - name: Build Android app
+        if: success() || failure()
+        working-directory: app
+        run: >-
+          flutter build apk --release
+          --dart-define=SUPABASE_URL=${{ secrets.SUPABASE_URL }}
+          --dart-define=SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}
+      - uses: actions/upload-artifact@v4
+        if: success() || failure()
+        with:
+          name: gradeup-app
+          path: app/build/app/outputs/flutter-apk/app-release.apk
 
