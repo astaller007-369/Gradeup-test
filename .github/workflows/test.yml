@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       load_supabase:
-        description: Load the SQL into my empty Supabase project
+        description: Load the SQL into Supabase
         type: boolean
         default: false
 
@@ -26,7 +26,7 @@ jobs:
       - name: Run all SQL on a throwaway database
         working-directory: app
         run: |
-          for f in ci/supabase_stub.sql supabase/0*.sql ci/smoke.sql; do
+          for f in ci/supabase_stub.sql supabase/0*.sql ci/smoke.sql supabase/0[5-8]*.sql; do
             echo "== $f"
             psql "$DB" -q -v ON_ERROR_STOP=1 -f "$f"
           done
@@ -37,9 +37,14 @@ jobs:
           TARGET: ${{ secrets.SUPABASE_DB_URL }}
         run: |
           found=$(psql "$TARGET" -tAc "select to_regclass('public.profiles') is not null")
-          if [ "$found" = "t" ]; then echo "Database already set up. Nothing changed."; exit 1; fi
+          if [ "$found" = "t" ]; then
+            echo "Existing database: updating content and permissions only."
+            files=(supabase/0[5-8]*.sql)
+          else
+            files=(supabase/0*.sql)
+          fi
           args=()
-          for f in supabase/0*.sql; do args+=(-f "$f"); done
+          for f in "${files[@]}"; do args+=(-f "$f"); done
           psql "$TARGET" -q -v ON_ERROR_STOP=1 --single-transaction "${args[@]}"
 
   app:
@@ -76,4 +81,3 @@ jobs:
         with:
           name: gradeup-app
           path: app/build/app/outputs/flutter-apk/app-release.apk
-
