@@ -1,0 +1,23 @@
+name: Make signing key
+on:
+  workflow_dispatch:
+
+jobs:
+  key:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create the key
+        env:
+          PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ ${#PASS} -lt 8 ]; then echo "First add the secret ANDROID_KEYSTORE_PASSWORD (8 or more letters and numbers)."; exit 1; fi
+          keytool -genkeypair -keystore gradeup-release.jks -storetype PKCS12 -alias gradeup \
+            -keyalg RSA -keysize 2048 -validity 10000 -storepass "$PASS" -keypass "$PASS" -dname "CN=GradeUp, C=ZA"
+          base64 -w0 gradeup-release.jks > keystore-base64.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gradeup-signing-key
+          path: |
+            gradeup-release.jks
+            keystore-base64.txt
+          retention-days: 1
